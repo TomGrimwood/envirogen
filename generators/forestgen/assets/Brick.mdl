@@ -1,0 +1,61 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen brick: each brick its own colour (fired a little differently: most red-brown, some darker
+// headers, a few pale), its face grainy and darker at its arrises, and the wall weathered over it in
+// patches: damp, salt bloom (efflorescence), dark mould and moss. Texture coordinates: u = the brick's
+// number + across its face (0..1), v up its face (0..1). `grain` gives the surface's grain and the patches,
+// read in the world by the point's height and its position along the wall.
+
+float hash(float n)
+{
+    return math::frac(math::sin(n * 12.9898 + 78.233) * 43758.5453);
+}
+
+export material Brick(
+    uniform texture_2d grain = texture_2d(),
+    uniform color red = color(0.42, 0.17, 0.1),
+    uniform color dark = color(0.2, 0.08, 0.05),
+    uniform color pale = color(0.58, 0.36, 0.24),
+    uniform float weathering = 1.0,
+    uniform float moss = 0.0 [[ anno::display_name("Moss (outside)") ]]
+)
+= let {
+    float3 t = state::texture_coordinate(0);
+    float id = math::floor(t.x);
+    float fu = t.x - id;
+    float fv = t.y;
+    float h1 = hash(id);
+    float h2 = hash(id + 17.0);
+    float h3 = hash(id + 41.0);
+    float3 c0 = math::lerp(float3(red), float3(dark), math::smoothstep(0.7, 0.95, h1));
+    float3 c1 = math::lerp(c0, float3(pale), math::smoothstep(0.88, 1.0, h2)) * (0.8 + 0.4 * h3);
+    float3 p = state::transform_point(state::coordinate_internal, state::coordinate_world, state::position());
+    float2 w = float2(p.x + p.y, p.z);
+    float g = math::luminance(color(tex::lookup_float3(grain, w * 1.7 + float2(h1, h2), tex::wrap_repeat, tex::wrap_repeat)));
+    float big = math::luminance(color(tex::lookup_float3(grain, w * 0.09, tex::wrap_repeat, tex::wrap_repeat)));
+    float mid = math::luminance(color(tex::lookup_float3(grain, w * 0.31 + float2(0.5, 0.2), tex::wrap_repeat, tex::wrap_repeat)));
+    // Darker at its arrises, where it has weathered round.
+    float e = math::min(math::min(fu, 1.0 - fu) * 3.5, math::min(fv, 1.0 - fv) * 1.2);
+    float3 c2 = c1 * (0.78 + 0.22 * math::saturate(e * 4.0)) * (0.85 + 0.3 * g);
+    // Patches over the wall: damp (darker), salt bloom (whitish), mould (near black), moss (green).
+    float damp = math::smoothstep(0.55, 0.7, big) * weathering;
+    float salt = math::smoothstep(0.68, 0.78, mid) * (1.0 - damp) * weathering * 0.7;
+    float mould = math::smoothstep(0.72, 0.8, big * 0.6 + mid * 0.4) * weathering;
+    float mossy = math::smoothstep(0.6, 0.72, mid * 0.7 + (1.0 - big) * 0.3) * moss;
+    float3 c3 = c2 * (1.0 - 0.35 * damp);
+    float3 c4 = math::lerp(c3, float3(0.62, 0.6, 0.55), salt * 0.5);
+    float3 c5 = math::lerp(c4, float3(0.05, 0.06, 0.05), mould * 0.6);
+    float3 col = math::lerp(c5, float3(0.12, 0.17, 0.06), mossy * 0.75);
+    float rough = math::lerp(0.88, 0.7, damp);
+} in material(
+    surface: material_surface(
+        scattering: df::custom_curve_layer(normal_reflectivity: 0.02, grazing_reflectivity: 0.6, exponent: 5.0,
+            layer: df::microfacet_ggx_smith_bsdf(roughness_u: rough, mode: df::scatter_reflect),
+            base: df::diffuse_reflection_bsdf(tint: color(math::saturate(col)))))
+);

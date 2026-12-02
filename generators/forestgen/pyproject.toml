@@ -1,0 +1,22 @@
+[project]
+name = "forestgen"
+version = "0.1.0"
+description = "Forest-edge survey environments as USD: NVIDIA's trees through the seasons (summer, autumn, snowy winter)"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2", "pillow", "usd-core>=25.5", "envirogen"]
+
+[project.scripts]
+forestgen = "forestgen.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["forestgen"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.uv.sources]
+envirogen = { workspace = true }

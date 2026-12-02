@@ -1,0 +1,79 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// trenchgen ground: the baked colour and tangent-space normal (atlas UVs, set 0) with a tiled
+// high-pass detail map over them, box-projected in object space at the scan's own tile size, so
+// the ground stays sharp close up however big the site. Detail map: R, G the fine bump (0.5 flat),
+// B the brightness ratio over the bake's (0.5 unchanged). The lawn round the site (a small patch, tiled)
+// can take a macro map over the whole surround, so it never repeats in view: R brightness (x1.5), G how
+// dry (yellowed), B how much of it shows (none at the site's edge). Spray paint and boot prints go on last, a
+// top-down decal at its own resolution.
+
+float3 detail_at(uniform texture_2d t, float2 c)
+{
+    return tex::lookup_float3(t, c, tex::wrap_repeat, tex::wrap_repeat);
+}
+
+export material TrenchGround(
+    uniform texture_2d base_texture = texture_2d() [[ anno::display_name("Baked colour") ]],
+    uniform texture_2d normal_texture = texture_2d() [[ anno::display_name("Baked normal") ]],
+    uniform texture_2d detail_texture = texture_2d() [[ anno::display_name("Detail (high-pass)") ]],
+    uniform float tile = 1.0 [[ anno::display_name("Detail tile (m)") ]],
+    uniform float detail_albedo = 1.0 [[ anno::display_name("Detail brightness") ]],
+    uniform float detail_bump = 1.0 [[ anno::display_name("Detail bump") ]],
+    uniform float roughness = 0.9,
+    uniform texture_2d paint_texture = texture_2d() [[ anno::display_name("Spray paint decal (top-down)") ]],
+    uniform float2 paint_origin = float2(0.0) [[ anno::display_name("Decal corner (m)") ]],
+    uniform float2 paint_size = float2(1.0) [[ anno::display_name("Decal size (m)") ]],
+    uniform texture_2d macro_texture = texture_2d() [[ anno::display_name("Macro variation (top-down)") ]],
+    uniform float2 macro_origin = float2(0.0) [[ anno::display_name("Macro corner (m)") ]],
+    uniform float2 macro_size = float2(1.0) [[ anno::display_name("Macro size (m)") ]]
+)
+= let {
+    float3 uvw = state::texture_coordinate(0);
+    float2 uv = float2(uvw.x, uvw.y);
+    color base = color(tex::lookup_float3(base_texture, uv));
+    float3 nt = tex::lookup_float3(normal_texture, uv) * 2.0 - 1.0;
+    float3 n_base = math::normalize(state::texture_tangent_u(0) * nt.x + state::texture_tangent_v(0) * nt.y
+                                    + state::normal() * nt.z);
+
+    float3 pos = state::transform_point(state::coordinate_internal, state::coordinate_object, state::position());
+    float3 p = pos / tile;
+    float3 ng = math::normalize(state::transform_normal(state::coordinate_internal, state::coordinate_object,
+                                                        state::geometry_normal()));
+    float3 w4 = math::pow(math::abs(ng), 4.0);
+    float3 w = w4 / (w4.x + w4.y + w4.z);
+    float3 dx = detail_at(detail_texture, float2(p.y, p.z));
+    float3 dy = detail_at(detail_texture, float2(p.x, p.z));
+    float3 dz = detail_at(detail_texture, float2(p.x, p.y));
+    float ratio = 2.0 * (dx.z * w.x + dy.z * w.y + dz.z * w.z);
+    float3 bump_obj = 2.0 * (float3(0.0, dx.x - 0.5, dx.y - 0.5) * w.x + float3(dy.x - 0.5, 0.0, dy.y - 0.5) * w.y
+                             + float3(dz.x - 0.5, dz.y - 0.5, 0.0) * w.z);
+    float3 bump = state::transform_vector(state::coordinate_object, state::coordinate_internal, bump_obj);
+    float3 n = math::normalize(n_base + bump * detail_bump);
+
+    float4 paint = tex::lookup_float4(paint_texture, (float2(pos.x, pos.y) - paint_origin) / paint_size,
+                                      tex::wrap_clip, tex::wrap_clip);
+    float paint_a = paint.w * math::smoothstep(0.55, 0.8, ng.z);   // on ground facing up, as sprayed
+    float3 mac = tex::texture_isvalid(macro_texture)
+        ? tex::lookup_float3(macro_texture, (float2(pos.x, pos.y) - macro_origin) / macro_size,
+                             tex::wrap_clamp, tex::wrap_clamp)
+        : float3(1.0 / 1.5, 0.0, 0.0);
+    color lit = base * math::lerp(1.0, mac.x * 1.5, mac.z);
+    float lum = math::luminance(lit);
+    color lawn = math::lerp(lit, color(lum * 1.35, lum * 1.12, lum * 0.55), mac.y * mac.z * 0.75);   // dry: yellowed
+    color albedo = math::lerp(math::saturate(lawn * math::lerp(1.0, ratio, detail_albedo)),
+                              color(paint.x, paint.y, paint.z), paint_a);
+    bsdf diffuse = df::diffuse_reflection_bsdf(tint: albedo);
+    bsdf spec = df::microfacet_ggx_smith_bsdf(roughness_u: roughness * roughness, mode: df::scatter_reflect);
+} in material(
+    surface: material_surface(
+        scattering: df::custom_curve_layer(normal_reflectivity: 0.04, grazing_reflectivity: 1.0, exponent: 5.0,
+                                           layer: spec, base: diffuse)),
+    geometry: material_geometry(normal: n)
+);

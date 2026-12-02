@@ -1,0 +1,54 @@
+[project]
+name = "envirogen"
+version = "0.1.0"
+description = "Shared building blocks for procedural USD environments (Isaac Sim / Omniverse): terrain, scatter, materials, instancing, previews"
+requires-python = ">=3.11"  # 3.11: Blender 4.2 runs the library in its own Python
+dependencies = [
+    "numpy>=2",
+    "pillow",
+    "usd-core>=25.5",
+    "warp-lang>=1.19.0",
+]
+
+[project.scripts]
+envirogen = "envirogen.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "forestgen",
+    "trenchgen",
+    "rangegen",
+    "zxing-cpp>=3.1.1",
+]  # so `uv sync` installs the generators too
+
+[tool.uv.sources]
+forestgen = { workspace = true }
+trenchgen = { workspace = true }
+rangegen = { workspace = true }
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.uv.workspace]
+# The generators built on the library, each its own package and command, sharing its lock and environment.
+members = ["generators/forestgen", "generators/trenchgen", "generators/rangegen"]
+
+[tool.setuptools.packages.find]
+include = ["envirogen*"]
+
+[tool.setuptools.package-data]
+envirogen = ["tools/kit/*.py", "tools/kit/*.usda", "looks/*.mdl", "data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["generators"]  # their own style for now (FRICTION.md: open)
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E741", "E501"]

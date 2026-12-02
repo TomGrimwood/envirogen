@@ -1,0 +1,23 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+
+// forestgen flame: a candle's or a lantern's flame. It glows, white-gold at its root to orange at its tip
+// (texture v: 0 the root, 1 the tip), and lets light through.
+
+export material Flame(
+    uniform float intensity = 4000.0 [[ anno::display_name("Brightness (nits)") ]]
+)
+= let {
+    float v = state::texture_coordinate(0).y;
+    color c = math::lerp(color(1.0, 0.85, 0.55), color(1.0, 0.38, 0.06), math::smoothstep(0.1, 1.0, v));
+} in material(
+    thin_walled: true,
+    surface: material_surface(
+        scattering: df::specular_bsdf(tint: color(1.0), mode: df::scatter_transmit),
+        emission: material_emission(emission: df::diffuse_edf(), intensity: c * intensity * (1.0 - 0.5 * v),
+                                    mode: intensity_radiant_exitance))
+);

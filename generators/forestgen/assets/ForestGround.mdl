@@ -1,0 +1,128 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen ground: four tiled scans (meadow, two forest floors, snow) projected from above in object
+// space, blended by a top-down map of the site. Map: R how much is forest floor, G how much snow,
+// B which of the two floors (0 the first, 1 the second), A how lush the meadow is (0.5 as scanned, 0 dry).
+// Each blend is by the scans' own height maps, so leaves lie in the hollows of the grass and snow fills
+// the hollows of the floor first, rather than one fading through the other. Each scan is read twice, at
+// its tile size and at 3.7 times it turned, so its repeat does not show.
+
+struct scan_sample {
+    float3 c;
+    float3 n;
+    float h;
+};
+
+scan_sample read_scan(uniform texture_2d diff, uniform texture_2d nor, uniform texture_2d disp, float2 p,
+                      uniform float tile)
+{
+    float2 a = p / tile;
+    float2 b = float2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) / (tile * 3.7) + float2(0.31, 0.77);
+    float3 ca = tex::lookup_float3(diff, a, tex::wrap_repeat, tex::wrap_repeat);
+    float3 cb = tex::lookup_float3(diff, b, tex::wrap_repeat, tex::wrap_repeat);
+    float3 na = tex::lookup_float3(nor, a, tex::wrap_repeat, tex::wrap_repeat) * 2.0 - 1.0;
+    float ha = tex::lookup_float(disp, a, tex::wrap_repeat, tex::wrap_repeat);
+    float hb = tex::lookup_float(disp, b, tex::wrap_repeat, tex::wrap_repeat);
+    // The large read only brightens and darkens the small one: its colour is the scan's all the same.
+    float la = math::luminance(color(ca)) + 0.0001;
+    float lb = math::luminance(color(cb));
+    float3 c = ca * math::lerp(1.0, lb / la, 0.35);
+    scan_sample s;
+    s.c = c;
+    s.n = na;
+    s.h = math::lerp(ha, hb, 0.3);
+    return s;
+}
+
+// How much of b shows over a at weight w (0..1): by their heights, sharpened.
+float height_blend(float ha, float hb, float w, float sharp)
+{
+    return math::saturate((hb + (w * 2.0 - 1.0) * 1.1 - ha) / sharp + 0.5);
+}
+
+export material ForestGround(
+    uniform texture_2d grass_diffuse = texture_2d() [[ anno::display_name("Meadow colour") ]],
+    uniform texture_2d grass_normal = texture_2d(),
+    uniform texture_2d grass_height = texture_2d(),
+    uniform float grass_tile = 1.6,
+    uniform color grass_tint = color(1.0),
+    uniform texture_2d floor_diffuse = texture_2d() [[ anno::display_name("Forest floor colour") ]],
+    uniform texture_2d floor_normal = texture_2d(),
+    uniform texture_2d floor_height = texture_2d(),
+    uniform float floor_tile = 2.0,
+    uniform color floor_tint = color(1.0),
+    uniform texture_2d floor2_diffuse = texture_2d() [[ anno::display_name("Second forest floor colour") ]],
+    uniform texture_2d floor2_normal = texture_2d(),
+    uniform texture_2d floor2_height = texture_2d(),
+    uniform float floor2_tile = 2.0,
+    uniform color floor2_tint = color(1.0),
+    uniform texture_2d snow_diffuse = texture_2d() [[ anno::display_name("Snow colour") ]],
+    uniform texture_2d snow_normal = texture_2d(),
+    uniform texture_2d snow_height = texture_2d(),
+    uniform float snow_tile = 2.5,
+    uniform float snow_amount = 0.0 [[ anno::display_name("Snow (0 none)") ]],
+    uniform texture_2d mask_texture = texture_2d() [[ anno::display_name("Site map (top-down)") ]],
+    uniform float2 mask_origin = float2(0.0),
+    uniform float2 mask_size = float2(1.0),
+    uniform float bump = 1.0,
+    uniform float roughness = 0.92,
+    uniform float snow_roughness = 0.92,
+    uniform float snow_bump = 2.2 [[ anno::display_name("Snow's surface relief") ]]
+)
+= let {
+    float3 pos = state::transform_point(state::coordinate_internal, state::coordinate_object, state::position());
+    float2 p = float2(pos.x, pos.y);
+    float3 ng = math::normalize(state::transform_normal(state::coordinate_internal, state::coordinate_object,
+                                                        state::geometry_normal()));
+    float4 m = tex::lookup_float4(mask_texture, (p - mask_origin) / mask_size, tex::wrap_clamp, tex::wrap_clamp);
+
+    scan_sample g = read_scan(grass_diffuse, grass_normal, grass_height, p, grass_tile);
+    scan_sample f1 = read_scan(floor_diffuse, floor_normal, floor_height, p, floor_tile);
+    scan_sample f2 = read_scan(floor2_diffuse, floor2_normal, floor2_height, p, floor2_tile);
+    scan_sample s = read_scan(snow_diffuse, snow_normal, snow_height, p, snow_tile);
+
+    // Meadow: lusher or drier (yellowed) by the map.
+    float3 gc = g.c * float3(grass_tint);
+    float gl = math::luminance(color(gc));
+    float dry = math::saturate(0.5 - m.w) * 2.0;
+    float3 meadow = math::lerp(gc * (0.85 + 0.3 * m.w), float3(gl * 1.3, gl * 1.12, gl * 0.6), dry * 0.3);
+
+    float wf2 = height_blend(f1.h, f2.h, m.z, 0.25);
+    float3 fc = math::lerp(f1.c * float3(floor_tint), f2.c * float3(floor2_tint), wf2);
+    float3 fn = math::lerp(f1.n, f2.n, wf2);
+    float fh = math::lerp(f1.h, f2.h, wf2);
+
+    float wf = height_blend(g.h, fh, m.x, 0.3);
+    float3 c = math::lerp(meadow, fc, wf);
+    float3 nt = math::lerp(g.n, fn, wf);
+    float h = math::lerp(g.h, fh, wf);
+
+    // Snow lies on what faces up, in the hollows first; a drift's own steep face is snow too (to about 66
+    // degrees), only steeper than that (rock faces, cut banks) the ground shows.
+    float ws = height_blend(1.0 - h, s.h, m.y * snow_amount, 0.35) * math::smoothstep(0.25, 0.5, ng.z)
+               * (snow_amount > 0.0 ? 1.0 : 0.0);
+    float3 c_all = math::lerp(c, s.c, ws);
+    float3 nt_all = math::lerp(nt, s.n * float3(snow_bump, snow_bump, 1.0), ws);
+    float rough = math::lerp(roughness, snow_roughness, ws);
+
+    // Tangent frame from the projection: u along object X, v along object Y.
+    float3 N = state::normal();
+    float3 tu = state::transform_vector(state::coordinate_object, state::coordinate_internal, float3(1.0, 0.0, 0.0));
+    float3 T = math::normalize(tu - N * math::dot(N, tu));
+    float3 B = math::cross(N, T);
+    float3 n = math::normalize(T * nt_all.x * bump + B * nt_all.y * bump + N * nt_all.z);
+
+    bsdf diffuse = df::diffuse_reflection_bsdf(tint: color(math::saturate(c_all)));
+    bsdf spec = df::microfacet_ggx_smith_bsdf(roughness_u: rough * rough, mode: df::scatter_reflect);
+} in material(
+    surface: material_surface(
+        scattering: df::custom_curve_layer(normal_reflectivity: 0.04, grazing_reflectivity: 1.0, exponent: 5.0,
+                                           layer: spec, base: diffuse)),
+    geometry: material_geometry(normal: n)
+);

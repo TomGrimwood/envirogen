@@ -1,0 +1,36 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::state::*;
+import ::tex::*;
+
+// trenchgen caution tape: a thin plastic film (thin-walled, one sheet seen from both sides). Its
+// printed colour (UV set 0, u along the tape) is reflected diffusely, part of the light passes
+// through and comes out of the far side tinted deeper (sun behind it, it glows), and a clear
+// glossy sheen lies over both.
+
+export material CautionTape(
+    uniform texture_2d print_texture = texture_2d() [[ anno::display_name("Print (colour)") ]],
+    uniform float translucency = 0.4 [[ anno::display_name("Light let through (share)"), anno::hard_range(0.0, 1.0) ]],
+    uniform color glow_tint = color(1.0, 0.78, 0.15) [[ anno::display_name("Tint of the light let through") ]],
+    uniform float roughness = 0.35 [[ anno::display_name("Sheen roughness") ]],
+    uniform float sheen = 0.25 [[ anno::display_name("Sheen weight") ]]
+)
+= let {
+    float3 uvw = state::texture_coordinate(0);
+    color c = tex::lookup_color(print_texture, float2(uvw.x, uvw.y), tex::wrap_repeat, tex::wrap_repeat);
+    bsdf film = df::weighted_layer(
+        weight: translucency,
+        layer: df::diffuse_transmission_bsdf(tint: c * glow_tint),
+        base: df::diffuse_reflection_bsdf(tint: c));
+    bsdf surf = df::fresnel_layer(
+        ior: 1.45,
+        weight: sheen,
+        layer: df::simple_glossy_bsdf(roughness_u: roughness * roughness, mode: df::scatter_reflect),
+        base: film);
+} in material(
+    thin_walled: true,
+    surface: material_surface(scattering: surf),
+    backface: material_surface(scattering: surf)
+);

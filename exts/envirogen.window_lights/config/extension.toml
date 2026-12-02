@@ -1,0 +1,9 @@
+[package]
+version = "0.1.0"
+title = "envirogen window lights"
+description = "Keeps stained-glass window lights (made by envirogen.window_lights) aimed and dimmed by the sun as it moves."
+category = "Rendering"
+keywords = ["envirogen", "stained glass", "sun", "lights"]
+
+[[python.module]]
+name = "envirogen_window_lights"

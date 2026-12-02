@@ -1,0 +1,66 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen stone: laid fieldstone, each stone its own shade (greys, buffs, a few rusty), its face from a rock
+// scan; and weathered as walls in a damp forest are, lightly: moss on the stones' upper faces and ledges in
+// patches, pale lichen rosettes, dark damp low down and in drips under the openings. Texture coordinates:
+// u = the stone's number + across its face, v up it (0..1).
+
+float hash(float n)
+{
+    return math::frac(math::sin(n * 12.9898 + 78.233) * 43758.5453);
+}
+
+export material Stone(
+    uniform texture_2d rock = texture_2d(),
+    uniform texture_2d rock_normal = texture_2d(),
+    uniform texture_2d grain = texture_2d() [[ anno::display_name("A grain for the patches (any scan)") ]],
+    uniform float ground = 0.0,
+    uniform float moss = 1.0,
+    uniform float lichen = 1.0
+)
+= let {
+    float3 t = state::texture_coordinate(0);
+    float id = math::floor(t.x);
+    float2 uv = float2(t.x - id, t.y) * 0.45 + float2(hash(id + 3.0), hash(id + 7.0));
+    float h1 = hash(id);
+    float h2 = hash(id + 17.0);
+    float3 tone = h1 < 0.55 ? float3(0.78, 0.76, 0.72) : (h1 < 0.85 ? float3(0.85, 0.77, 0.62) : float3(0.8, 0.62, 0.48));
+    float3 c0 = tex::lookup_float3(rock, uv, tex::wrap_repeat, tex::wrap_repeat) * tone * (0.75 + 0.45 * h2);
+    float3 p = state::transform_point(state::coordinate_internal, state::coordinate_world, state::position());
+    float3 nw = math::normalize(state::transform_normal(state::coordinate_internal, state::coordinate_world, state::normal()));
+    float2 w = float2(p.x * 0.7 + p.y * 0.7, p.z);
+    float big = math::luminance(color(tex::lookup_float3(grain, w * 0.06, tex::wrap_repeat, tex::wrap_repeat)));
+    float mid = math::luminance(color(tex::lookup_float3(grain, w * 0.23 + float2(0.3, 0.6), tex::wrap_repeat, tex::wrap_repeat)));
+    float fine = math::luminance(color(tex::lookup_float3(grain, w * 1.9 + float2(0.7, 0.1), tex::wrap_repeat, tex::wrap_repeat)));
+    float z = p.z - ground;
+    // Moss: where the stone faces up (its top, a ledge), in patches; more low down, never a blanket.
+    float upf = math::smoothstep(0.15, 0.7, nw.z);
+    float patch = math::smoothstep(0.52, 0.66, big * 0.55 + mid * 0.45 + 0.12 * math::exp(-z / 1.2));
+    float mossy = math::saturate(moss * patch * (0.25 + 0.75 * upf) * math::smoothstep(0.35, 0.6, fine + 0.2));
+    // Lichen: pale grey-green rosettes on the faces, sparse.
+    float lich = lichen * math::smoothstep(0.74, 0.8, mid * 0.6 + fine * 0.4) * (1.0 - upf);
+    // Damp: darker low down, its edge ragged.
+    float damp = 1.0 - math::smoothstep(0.2, 0.9 + 0.6 * big, z);
+    float3 c1 = c0 * (1.0 - 0.4 * damp);
+    float3 c2 = math::lerp(c1, float3(0.62, 0.66, 0.55), lich * 0.6);
+    float3 mosscol = math::lerp(float3(0.1, 0.16, 0.04), float3(0.26, 0.33, 0.08), fine);
+    float3 col = math::lerp(c2, mosscol, mossy * 0.9);
+    float3 nt = tex::lookup_float3(rock_normal, uv, tex::wrap_repeat, tex::wrap_repeat) * 2.0 - 1.0;
+    float3 N = state::normal();
+    float3 tu = state::texture_tangent_u(0);
+    float3 T = math::normalize(tu - N * math::dot(N, tu));
+    float3 B = math::cross(N, T);
+    float3 n = math::normalize(T * nt.x * (1.0 - mossy) + B * nt.y * (1.0 - mossy) + N * nt.z);
+} in material(
+    surface: material_surface(
+        scattering: df::custom_curve_layer(normal_reflectivity: 0.03, grazing_reflectivity: 0.7, exponent: 5.0,
+            layer: df::microfacet_ggx_smith_bsdf(roughness_u: math::lerp(0.8, 0.95, mossy), mode: df::scatter_reflect),
+            base: df::diffuse_reflection_bsdf(tint: color(math::saturate(col))))),
+    geometry: material_geometry(normal: n)
+);

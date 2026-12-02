@@ -1,0 +1,65 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen render: lime render on an old building, weathered. The plaster scan for its grain, tinted;
+// broad patches where it was patched or the limewash has worn; rain streaks down from the eaves and the
+// sills; and damp rising at its foot, darker and a little green. Texture coordinates: u along the wall, v
+// up it, both in units of `tile` metres (v * tile is the height in the world).
+
+export material Render(
+    uniform texture_2d diffuse = texture_2d(),
+    uniform texture_2d normal = texture_2d(),
+    uniform color tint = color(0.9, 0.68, 0.4),
+    uniform float tile = 1.4,
+    uniform float ground = 0.0 [[ anno::display_name("Ground level (m)") ]],
+    uniform float damp = 0.6 [[ anno::display_name("How high damp rises (m)") ]],
+    uniform float streaks = 0.35,
+    uniform float patches = 0.25,
+    uniform float moss = 1.0,
+    uniform float mould = 1.0
+)
+= let {
+    float3 t = state::texture_coordinate(0);
+    float2 uv = float2(t.x, t.y);
+    float z = t.y * tile;
+    float3 c = tex::lookup_float3(diffuse, uv, tex::wrap_repeat, tex::wrap_repeat);
+    // Patches: the scan read very large, its brightness only.
+    float big = math::luminance(color(tex::lookup_float3(diffuse, uv * 0.11 + float2(0.37, 0.19), tex::wrap_repeat, tex::wrap_repeat)));
+    float big2 = math::luminance(color(tex::lookup_float3(diffuse, uv * 0.047 + float2(0.71, 0.53), tex::wrap_repeat, tex::wrap_repeat)));
+    float patch = 1.0 + patches * ((big - 0.5) * 1.6 + (big2 - 0.5) * 1.2);
+    // Streaks: the scan stretched tall and thin, darkening in runs down the wall.
+    float st = math::luminance(color(tex::lookup_float3(diffuse, float2(uv.x * 3.1, uv.y * 0.08) + float2(0.13, 0.0),
+                                                        tex::wrap_repeat, tex::wrap_repeat)));
+    float streak = 1.0 - streaks * math::smoothstep(0.45, 0.75, st);
+    // Damp at the foot: darker, greener, its edge ragged.
+    float edge = damp * (0.75 + 0.5 * big);
+    float wet = 1.0 - math::smoothstep(ground + edge * 0.4, ground + edge, z);
+    float3 base = c * float3(tint) * patch * streak;
+    float3 col0 = math::lerp(base, base * float3(0.55, 0.6, 0.48), wet * 0.85);
+    // Moss and mould in patches all over (most where water runs: low down, under the eaves, in the streaks),
+    // sparse, not a coat.
+    float m1 = math::luminance(color(tex::lookup_float3(diffuse, uv * 0.21 + float2(0.81, 0.27), tex::wrap_repeat, tex::wrap_repeat)));
+    float m2 = math::luminance(color(tex::lookup_float3(diffuse, uv * 0.63 + float2(0.12, 0.66), tex::wrap_repeat, tex::wrap_repeat)));
+    float where = 0.55 + 0.6 * wet + 0.5 * (1.0 - streak) / math::max(streaks, 0.01);
+    float mossy = math::smoothstep(0.66, 0.76, m1 * 0.65 + m2 * 0.35) * math::saturate(where) * moss;
+    float mouldy = math::smoothstep(0.7, 0.8, m2 * 0.7 + big * 0.3) * math::saturate(where) * mould;
+    float3 col1 = math::lerp(col0, float3(0.16, 0.2, 0.07) * (0.7 + 0.6 * m2), mossy * 0.8);
+    float3 col = math::lerp(col1, col1 * float3(0.3, 0.32, 0.3), mouldy * 0.7);
+    float3 nt = tex::lookup_float3(normal, uv, tex::wrap_repeat, tex::wrap_repeat) * 2.0 - 1.0;
+    float3 N = state::normal();
+    float3 tu = state::texture_tangent_u(0);
+    float3 T = math::normalize(tu - N * math::dot(N, tu));
+    float3 B = math::cross(N, T);
+    float3 n = math::normalize(T * nt.x * 1.5 + B * nt.y * 1.5 + N * nt.z);
+} in material(
+    surface: material_surface(
+        scattering: df::custom_curve_layer(normal_reflectivity: 0.03, grazing_reflectivity: 1.0, exponent: 5.0,
+            layer: df::microfacet_ggx_smith_bsdf(roughness_u: math::lerp(0.85, 0.6, wet), mode: df::scatter_reflect),
+            base: df::diffuse_reflection_bsdf(tint: color(math::saturate(col))))),
+    geometry: material_geometry(normal: n)
+);

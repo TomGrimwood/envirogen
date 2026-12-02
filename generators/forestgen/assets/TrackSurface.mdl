@@ -1,0 +1,79 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::base::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen farm track: gravel, worn to wet mud in the wheel ruts. Texture coordinates are in metres:
+// u across the track from its centreline (+ to the left), v along it. The ruts are at +/- rut_offset,
+// wandering as the track's mesh has them (`wander`, the same formula as make_features.py's); mud lies in
+// them, in patches, and blends into the gravel by the gravel's own height map, so stones stand out of it.
+
+float wander(float v)
+{
+    return 0.06 * math::sin(v / 7.3) + 0.04 * math::sin(v / 2.9 + 1.3);
+}
+
+float3 tangent_normal(uniform texture_2d nor, float2 uv, float strength)
+{
+    float3 n = tex::lookup_float3(nor, uv, tex::wrap_repeat, tex::wrap_repeat) * 2.0 - 1.0;
+    return math::normalize(float3(n.x * strength, n.y * strength, n.z));
+}
+
+export material TrackSurface(
+    uniform texture_2d gravel_diffuse = texture_2d(),
+    uniform texture_2d gravel_normal = texture_2d(),
+    uniform texture_2d gravel_height = texture_2d(),
+    uniform texture_2d gravel_rough = texture_2d(),
+    uniform float gravel_tile = 1.0,
+    uniform color gravel_tint = color(1.0, 0.97, 0.92),
+    uniform texture_2d mud_diffuse = texture_2d(),
+    uniform texture_2d mud_normal = texture_2d(),
+    uniform float mud_tile = 1.6,
+    uniform color mud_tint = color(0.8, 0.74, 0.66),
+    uniform float rut_offset = 0.85,
+    uniform float rut_width = 0.24,
+    uniform float wetness = 0.7 [[ anno::display_name("How wet the ruts are (0..1)") ]]
+)
+= let {
+    float3 t = state::texture_coordinate(0);
+    float u = t.x;
+    float v = t.y;
+    float2 gp = float2(u, v) / gravel_tile;
+    float2 gp2 = float2(0.8 * u - 0.6 * v, 0.6 * u + 0.8 * v) / (gravel_tile * 3.3) + float2(0.27, 0.61);
+    float2 mp = float2(u, v) / mud_tile;
+    float big = math::luminance(color(tex::lookup_float3(gravel_diffuse, gp2, tex::wrap_repeat, tex::wrap_repeat)));
+    float3 gc = tex::lookup_float3(gravel_diffuse, gp, tex::wrap_repeat, tex::wrap_repeat) * (0.75 + 0.5 * big);
+    float gh = tex::lookup_float(gravel_height, gp, tex::wrap_repeat, tex::wrap_repeat);
+    float gr = tex::lookup_float(gravel_rough, gp, tex::wrap_repeat, tex::wrap_repeat);
+    float3 mc = tex::lookup_float3(mud_diffuse, mp, tex::wrap_repeat, tex::wrap_repeat);
+
+    // Where the wheels run: both ruts, wandering; mud in them, in patches along the track.
+    float w = wander(v);
+    float dl = (u - (rut_offset + w)) / rut_width;
+    float dr = (u + (rut_offset - w)) / rut_width;
+    float rut = math::exp(-dl * dl) + math::exp(-dr * dr);
+    float patches = 0.55 + 0.45 * math::sin(v / 3.1 + 0.7 * math::sin(v / 1.3)) * math::sin(v / 5.7 + 2.0);
+    float mud = math::saturate(rut * patches * 1.15 - 0.1);
+    float wm = math::smoothstep(0.35, 0.65, mud + (0.5 - gh) * 0.7);
+
+    float3 col = math::lerp(gc * float3(gravel_tint), mc * float3(mud_tint) * (1.0 - 0.35 * wetness), wm);
+    float rough = math::lerp(math::lerp(0.75, 0.95, gr), math::lerp(0.6, 0.22, wetness), wm);
+    float3 nt = math::lerp(tangent_normal(gravel_normal, gp, 1.6), tangent_normal(mud_normal, mp, 0.8), wm);
+
+    float3 N = state::normal();
+    float3 tu = state::texture_tangent_u(0);
+    float3 T = math::normalize(tu - N * math::dot(N, tu));
+    float3 B = math::cross(N, T);
+    float3 n = math::normalize(T * nt.x + B * nt.y + N * nt.z);
+} in material(
+    surface: material_surface(
+        scattering: df::custom_curve_layer(
+            normal_reflectivity: 0.03, grazing_reflectivity: 1.0, exponent: 5.0,
+            layer: df::microfacet_ggx_smith_bsdf(roughness_u: rough * rough, mode: df::scatter_reflect),
+            base: df::diffuse_reflection_bsdf(tint: color(math::saturate(col))))),
+    geometry: material_geometry(normal: n)
+);

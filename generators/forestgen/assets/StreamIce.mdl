@@ -1,0 +1,33 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen ice: a stream frozen over. Dark, glossy clear ice, with snow drifted over it in patches:
+// the snow scan's height map, read at two sizes in object space (metres), says where the drifts lie.
+
+export material StreamIce(
+    uniform texture_2d snow_diffuse = texture_2d(),
+    uniform texture_2d snow_height = texture_2d(),
+    uniform float tile = 2.5,
+    uniform color ice = color(0.04, 0.07, 0.1) [[ anno::display_name("Clear ice's colour") ]],
+    uniform float drifts = 0.55 [[ anno::display_name("How much snow lies on it (0..1)") ]]
+)
+= let {
+    float3 pos = state::transform_point(state::coordinate_internal, state::coordinate_object, state::position());
+    float2 p = float2(pos.x, pos.y);
+    float h1 = tex::lookup_float(snow_height, p / tile, tex::wrap_repeat, tex::wrap_repeat);
+    float h2 = tex::lookup_float(snow_height, p / (tile * 4.3) + float2(0.37, 0.71), tex::wrap_repeat, tex::wrap_repeat);
+    float3 sc = tex::lookup_float3(snow_diffuse, p / tile, tex::wrap_repeat, tex::wrap_repeat);
+    float w = math::smoothstep(0.62 - 0.4 * drifts, 0.7 - 0.4 * drifts, 0.7 * h2 + 0.3 * h1);
+    bsdf clear = df::fresnel_layer(
+        ior: 1.31,
+        layer: df::microfacet_ggx_smith_bsdf(roughness_u: 0.0025, mode: df::scatter_reflect),
+        base: df::diffuse_reflection_bsdf(tint: ice));
+    bsdf drift = df::diffuse_reflection_bsdf(tint: color(math::saturate(sc * 1.05)));
+} in material(
+    surface: material_surface(scattering: df::weighted_layer(weight: w, layer: drift, base: clear))
+);

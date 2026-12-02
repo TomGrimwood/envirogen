@@ -1,0 +1,91 @@
+#usda 1.0
+(
+    doc = "Afternoon sun and sky for trenchgen previews (sublayered by preview.py)"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Environment"
+{
+    custom string date = "2024-09-21"
+    custom double location:latitude = 34
+    custom double location:longitude = -118.2
+    custom double location:north_orientation = 0
+    custom float time:current = 15.419
+    custom float time:end = 21
+    custom float time:start = 6
+
+    def Xform "sky" (
+        prepend references = @/opt/omniverse/data/skies/Dynamic/ClearSky.usd@
+    )
+    {
+        double DayOfYear = 265
+        double Latitude = 34
+        double Longitude = -118.2
+        double NorthOrientation = 0
+        double TimeOfDay = 15.419
+
+        over "AxisNorth"
+        {
+            double3 xformOp:rotateZYX = (0, 0, 0)
+
+            over "AxisLatitude"
+            {
+                double3 xformOp:rotateZYX = (0, 0, 34)
+
+                over "AxisSHA"
+                {
+                    double3 xformOp:rotateZYX = (126.82505520970847, 0, 0)
+
+                    over "AxisDeclination"
+                    {
+                        double3 xformOp:rotateZYX = (0, 0, 0.3193370416823495)
+
+                        over "DistantLight"
+                        {
+                            color3f inputs:color = (1, 0.98, 0.95)
+                            float inputs:intensity = 5000
+                        }
+                    }
+                }
+            }
+
+            over "AxisAzimuth"
+            {
+                double3 xformOp:rotateZYX = (0, 112.43762925746414, 0)
+
+                over "AxisElevation"
+                {
+                    double3 xformOp:rotateZYX = (0, 0, 30.0008093680055)
+                }
+            }
+        }
+
+        over "DomeLight"
+        {
+            float3 xformOp:rotateZYX = (270, 0, 0)
+        }
+
+        over "Looks"
+        {
+            over "SkyMaterial"
+            {
+                over "Shader"
+                {
+                    float inputs:Azimuth = 112.43763
+                    float inputs:DayOfYear = 265
+                    float inputs:Declination = 0.31933704
+                    float inputs:Elevation = 30.000809
+                    float inputs:Latitude = 34
+                    float inputs:Longitude = -118.2
+                    float inputs:NorthOrientation = 0
+                    float inputs:SHA = 53.174946
+                    custom color3f inputs:SunColor = (1, 0.98, 0.95)
+                    custom float inputs:SunIntensity = 5000
+                    float inputs:TimeOfDay = 15.419
+                }
+            }
+        }
+    }
+}
+

@@ -1,0 +1,55 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen snow: a surface (bark, needles, stone, timber) with snow lying on what faces up. It reads the
+// surface's own colour texture (or colour) and cut-out as OmniPBR does, and whitens it by how much the
+// surface faces the sky in the stage (Z up). A leaf, being a card seen from both sides, takes snow on
+// either face. `gone` takes the surface away altogether: a deciduous tree's leaves in winter.
+
+export material Snowy(
+    uniform texture_2d diffuse_texture = texture_2d(),
+    uniform color diffuse_color_constant = color(0.2),
+    uniform color diffuse_tint = color(1.0),
+    uniform texture_2d opacity_texture = texture_2d(),
+    uniform bool enable_opacity = false,
+    uniform float cutoff = 0.5,
+    uniform float2 texture_scale = float2(1.0),
+    uniform float2 texture_translate = float2(0.0),
+    uniform bool leaf = false [[ anno::display_name("A leaf (snow on both faces)") ]],
+    uniform float snow = 1.0 [[ anno::display_name("Snow (0 none)") ]],
+    uniform bool gone = false [[ anno::display_name("Not there (leaves fallen)") ]]
+)
+= let {
+    float3 uv3 = state::texture_coordinate(0);
+    float2 uv = float2(uv3.x, uv3.y) / texture_scale + texture_translate;
+    bool textured = tex::texture_isvalid(diffuse_texture);
+    float3 flat = float3(diffuse_color_constant);
+    float4 c = textured ? tex::lookup_float4(diffuse_texture, uv, tex::wrap_repeat, tex::wrap_repeat)
+                        : float4(flat.x, flat.y, flat.z, 1.0);
+    float a = tex::texture_isvalid(opacity_texture) ? tex::lookup_float(opacity_texture, uv, tex::wrap_repeat, tex::wrap_repeat) : c.w;
+    float there = gone ? 0.0 : (enable_opacity ? (a >= cutoff ? 1.0 : 0.0) : 1.0);
+
+    float3 n = math::normalize(state::transform_normal(state::coordinate_internal, state::coordinate_world, state::normal()));
+    float up = leaf ? math::abs(n.z) : n.z;
+    // Snow lies thick on what faces straight up, thins on slopes, and is broken up a little by the
+    // surface's own pattern (its brightness).
+    float lum = math::luminance(color(c.x, c.y, c.z));
+    float w = math::saturate(snow * math::smoothstep(leaf ? 0.1 : 0.15, leaf ? 0.5 : 0.55, up + 0.25 * (lum - 0.3)));
+    float3 own = float3(c.x, c.y, c.z) * float3(diffuse_tint);
+    float3 col = math::lerp(own, float3(0.9, 0.92, 0.95), w);
+} in material(
+    thin_walled: leaf,
+    surface: material_surface(
+        scattering: df::custom_curve_layer(
+            normal_reflectivity: 0.04, grazing_reflectivity: 1.0, exponent: 5.0,
+            layer: df::microfacet_ggx_smith_bsdf(roughness_u: math::lerp(0.6, 0.95, w), mode: df::scatter_reflect),
+            base: df::diffuse_reflection_bsdf(tint: color(math::saturate(col))))),
+    backface: material_surface(
+        scattering: df::diffuse_reflection_bsdf(tint: color(math::saturate(col)))),
+    geometry: material_geometry(cutout_opacity: there)
+);

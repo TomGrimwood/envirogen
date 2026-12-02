@@ -1,0 +1,127 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// envirogen ground: up to four tiled scans projected from above in object space, blended by a
+// top-down weight map (RGBA: one channel per layer). Each blend goes by the scans' own height maps,
+// so gravel shows between grass blades and mud fills the hollows, rather than one fading through the
+// other. Each scan is read twice, turned and scaled, mixed by a slow mask: its repeat does not show.
+// Generalised from forestgen's ForestGround.mdl. Four layers keep it cheap enough for real-time RTX.
+
+struct scan_sample {
+    float3 c;
+    float3 n;
+    float h;
+};
+
+scan_sample read_scan(uniform texture_2d diff, uniform texture_2d nor, uniform texture_2d disp, float2 p,
+                      uniform float tile, uniform color tint)
+{
+    // Two reads of the scan, the second turned 37 degrees, 1.37 times larger and shifted, blended by a
+    // mask that changes over about ten tiles (the scan's own height read very large), so no repeat
+    // lines up; and a broad brightness wander over about twenty-five tiles.
+    float2 a = p / tile;
+    float cr = 0.7986;
+    float sr = 0.6018;
+    float2 b = float2(cr * p.x - sr * p.y, sr * p.x + cr * p.y) / (tile * 1.37) + float2(0.31, 0.77);
+    float2 big = float2(0.6 * p.x + 0.8 * p.y, -0.8 * p.x + 0.6 * p.y) / (tile * 9.3) + float2(0.13, 0.57);
+    float m = math::smoothstep(0.38, 0.62, tex::lookup_float(disp, big, tex::wrap_repeat, tex::wrap_repeat));
+    float wander = tex::lookup_float(disp, p / (tile * 23.0) + float2(0.71, 0.29), tex::wrap_repeat, tex::wrap_repeat);
+    float3 ca = tex::lookup_float3(diff, a, tex::wrap_repeat, tex::wrap_repeat);
+    float3 cb = tex::lookup_float3(diff, b, tex::wrap_repeat, tex::wrap_repeat);
+    float3 na = tex::lookup_float3(nor, a, tex::wrap_repeat, tex::wrap_repeat) * 2.0 - 1.0;
+    float3 nb = tex::lookup_float3(nor, b, tex::wrap_repeat, tex::wrap_repeat) * 2.0 - 1.0;
+    nb = float3(cr * nb.x + sr * nb.y, -sr * nb.x + cr * nb.y, nb.z);  // back into the ground's frame
+    float ha = tex::lookup_float(disp, a, tex::wrap_repeat, tex::wrap_repeat);
+    float hb = tex::lookup_float(disp, b, tex::wrap_repeat, tex::wrap_repeat);
+    scan_sample s;
+    s.c = math::lerp(ca, cb, m) * math::lerp(0.86, 1.12, wander) * float3(tint);
+    s.n = math::lerp(na, nb, m);
+    s.h = math::lerp(ha, hb, m);
+    return s;
+}
+
+// Height-weighted blend of four layers: each layer's score is its height plus its weight, and the
+// layers within `sharp` of the best score share the result.
+float4 height_weights(float4 w, float4 h, float sharp)
+{
+    float4 s = h * 0.6 + w * 1.4;
+    float top = math::max(math::max(s.x, s.y), math::max(s.z, s.w)) - sharp;
+    float4 k = math::max(s - float4(top), float4(0.0)) * float4(w.x > 0.001 ? 1.0 : 0.0, w.y > 0.001 ? 1.0 : 0.0,
+                                                               w.z > 0.001 ? 1.0 : 0.0, w.w > 0.001 ? 1.0 : 0.0);
+    float t = k.x + k.y + k.z + k.w;
+    return t > 0.0 ? k / t : float4(1.0, 0.0, 0.0, 0.0);
+}
+
+export material GroundBlend(
+    uniform texture_2d l0_diffuse = texture_2d() [[ anno::display_name("Layer 0 colour") ]],
+    uniform texture_2d l0_normal = texture_2d(),
+    uniform texture_2d l0_height = texture_2d(),
+    uniform float l0_tile = 2.0,
+    uniform color l0_tint = color(1.0),
+    uniform float l0_rough = 0.9,
+    uniform texture_2d l1_diffuse = texture_2d() [[ anno::display_name("Layer 1 colour") ]],
+    uniform texture_2d l1_normal = texture_2d(),
+    uniform texture_2d l1_height = texture_2d(),
+    uniform float l1_tile = 2.0,
+    uniform color l1_tint = color(1.0),
+    uniform float l1_rough = 0.9,
+    uniform texture_2d l2_diffuse = texture_2d() [[ anno::display_name("Layer 2 colour") ]],
+    uniform texture_2d l2_normal = texture_2d(),
+    uniform texture_2d l2_height = texture_2d(),
+    uniform float l2_tile = 2.0,
+    uniform color l2_tint = color(1.0),
+    uniform float l2_rough = 0.9,
+    uniform texture_2d l3_diffuse = texture_2d() [[ anno::display_name("Layer 3 colour") ]],
+    uniform texture_2d l3_normal = texture_2d(),
+    uniform texture_2d l3_height = texture_2d(),
+    uniform float l3_tile = 2.0,
+    uniform color l3_tint = color(1.0),
+    uniform float l3_rough = 0.9,
+    uniform texture_2d weights = texture_2d() [[ anno::display_name("Layer weights (RGBA, top-down)") ]],
+    uniform float2 map_origin = float2(0.0),
+    uniform float2 map_size = float2(1.0),
+    uniform float sharpness = 0.25,
+    uniform float bump = 1.4,
+    // How much of a mirror the ground is seen edge on: dirt and grass are not (1 is glass's).
+    uniform float grazing = 0.3,
+    // How much darker its hollows are than its tops (the scans' height maps): soil's depth.
+    uniform float cavity = 0.35
+)
+= let {
+    float3 pos = state::transform_point(state::coordinate_internal, state::coordinate_object, state::position());
+    float2 p = float2(pos.x, pos.y);
+    float4 w = tex::lookup_float4(weights, (p - map_origin) / map_size, tex::wrap_clamp, tex::wrap_clamp);
+
+    scan_sample s0 = read_scan(l0_diffuse, l0_normal, l0_height, p, l0_tile, l0_tint);
+    scan_sample s1 = read_scan(l1_diffuse, l1_normal, l1_height, p, l1_tile, l1_tint);
+    scan_sample s2 = read_scan(l2_diffuse, l2_normal, l2_height, p, l2_tile, l2_tint);
+    scan_sample s3 = read_scan(l3_diffuse, l3_normal, l3_height, p, l3_tile, l3_tint);
+
+    float4 k = height_weights(w, float4(s0.h, s1.h, s2.h, s3.h), sharpness);
+    float3 c = s0.c * k.x + s1.c * k.y + s2.c * k.z + s3.c * k.w;
+    float h = s0.h * k.x + s1.h * k.y + s2.h * k.z + s3.h * k.w;
+    float3 shade = c * math::lerp(1.0 - cavity, 1.0, math::smoothstep(0.1, 0.65, h));
+    float3 nt = s0.n * k.x + s1.n * k.y + s2.n * k.z + s3.n * k.w;
+    float rough = l0_rough * k.x + l1_rough * k.y + l2_rough * k.z + l3_rough * k.w;
+
+    // Tangent frame from the projection: u along object X, v along object Y.
+    float3 N = state::normal();
+    float3 tu = state::transform_vector(state::coordinate_object, state::coordinate_internal, float3(1.0, 0.0, 0.0));
+    float3 T = math::normalize(tu - N * math::dot(N, tu));
+    float3 B = math::cross(N, T);
+    float3 n = math::normalize(T * nt.x * bump + B * nt.y * bump + N * math::max(nt.z, 0.2));
+
+    // Rough ground scatters as dust does (Oren-Nayar): flat on, not glossy, darker side on.
+    bsdf diffuse = df::diffuse_reflection_bsdf(tint: color(math::saturate(shade)), roughness: 1.0);
+    bsdf spec = df::microfacet_ggx_smith_bsdf(roughness_u: rough * rough, mode: df::scatter_reflect);
+} in material(
+    surface: material_surface(
+        scattering: df::custom_curve_layer(normal_reflectivity: 0.03, grazing_reflectivity: grazing, exponent: 5.0,
+                                           layer: spec, base: diffuse)),
+    geometry: material_geometry(normal: n)
+);

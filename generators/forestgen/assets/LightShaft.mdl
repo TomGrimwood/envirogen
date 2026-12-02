@@ -1,0 +1,41 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::scene::*;
+import ::state::*;
+
+// forestgen light shaft: sunlight made visible in the air under the trees. Each shaft is three planes
+// crossed along the sun's direction. A plane is only partly there (fractional cut-out opacity), most along
+// its middle and not at all at its edges, and what is there glows: like haze in sunlight, it hides a little
+// of what is behind and adds light, and from any side the planes add up to a soft beam. Rays pass
+// through the rest of it untouched. Needs /rtx/raytracing/fractionalCutoutOpacity.
+// Texture coordinates: u across a plane (-1 edge, 0 middle, 1 edge), v from the ground (0) to the top (1).
+// Primvar `shaft_brightness` (0..1): how bright this shaft is.
+
+export material LightShaft(
+    uniform color tint = color(1.0, 0.86, 0.6) [[ anno::display_name("Colour") ]],
+    uniform float intensity = 1.0 [[ anno::display_name("Glow (nits where fully there)") ]],
+    uniform float density = 0.07 [[ anno::display_name("How much there is along the middle (0..1)") ]],
+    uniform float ground_fade = 0.3 [[ anno::display_name("Fade in from the ground (share of length)") ]],
+    uniform float top_fade = 0.45 [[ anno::display_name("Fade out into the crowns (share of length)") ]]
+)
+= let {
+    float3 uv = state::texture_coordinate(0);
+    // Soft right out to the edge: a bell across the plane, not a band with sides.
+    float across = math::exp(-4.5 * uv.x * uv.x) - 0.011;
+    float along = uv.y;
+    float fade = math::smoothstep(0.0, ground_fade, along) * (1.0 - math::smoothstep(1.0 - top_fade, 1.0, along));
+    float b = scene::data_lookup_float("shaft_brightness", 1.0);
+    float there = math::saturate(density * b * across * fade * (1.15 - 0.3 * along));
+    material_surface side = material_surface(
+        scattering: df::diffuse_reflection_bsdf(tint: color(0.0)),
+        emission: material_emission(emission: df::diffuse_edf(), intensity: tint * intensity,
+                                    mode: intensity_radiant_exitance));
+} in material(
+    thin_walled: true,
+    surface: side,
+    backface: side,
+    geometry: material_geometry(cutout_opacity: there)
+);

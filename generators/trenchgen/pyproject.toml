@@ -1,0 +1,19 @@
+[project]
+name = "trenchgen"
+version = "0.1.0"
+description = "Construction-site trench USDs from a drawing (built in headless Blender, for Isaac Sim)"
+requires-python = ">=3.11"
+dependencies = ["numpy", "pillow", "dearpygui", "envirogen"]
+
+[project.scripts]
+trenchgen = "trenchgen:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["trenchgen", "options", "plan", "debug_plan", "layout"]
+
+[tool.uv.sources]
+envirogen = { workspace = true }

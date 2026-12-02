@@ -1,0 +1,8 @@
+out/
+textures/*/
+__pycache__/
+.venv/
+*.egg-info/
+bench/history.jsonl
+bench/last.log
+bench/.lock

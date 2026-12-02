@@ -1,0 +1,32 @@
+[project]
+name = "rangegen"
+version = "0.1.0"
+description = "Test ranges for sensor rigs as USD: an angle sphere checkered in degrees, and a firing range of calibration posters, lidar surfaces, glass, poles and distance boards; each with what is where (range.json) to check against"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2",
+    "pillow",
+    "usd-core>=25.5",
+    "envirogen",
+    "forestgen",
+    "opencv-python-headless>=5.0.0.93",
+    "segno>=1.6.6",
+    "hershey-fonts>=2.1.0",
+]
+
+[project.scripts]
+rangegen = "rangegen:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["rangegen"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.uv.sources]
+envirogen = { workspace = true }
+forestgen = { workspace = true }

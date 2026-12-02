@@ -1,0 +1,42 @@
+mdl 1.7;
+
+import ::anno::*;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+import ::tex::*;
+
+// forestgen stained glass: thin antique glass in leads. Light goes straight through, tinted by the piece's
+// colour (so sun through a window throws its colours), a share of it scattered as old glass scatters (so
+// the window glows whatever the sky), and a little reflected off its face. The lead cames (the texture's
+// near-black) are opaque, dull grey metal.
+
+export material StainedGlass(
+    uniform texture_2d glass = texture_2d() [[ anno::display_name("The glass as light comes through it") ]],
+    uniform float scatter = 0.3 [[ anno::display_name("Share scattered (0 clear, 1 frosted)") ]],
+    uniform float brightness = 1.0,
+    uniform float glow = 0.0 [[ anno::display_name("Sky behind it (nits): the glow it gives whatever is behind") ]]
+)
+= let {
+    float3 t = state::texture_coordinate(0);
+    float3 c = tex::lookup_float3(glass, float2(t.x, t.y), tex::wrap_clamp, tex::wrap_clamp);
+    float lum = math::luminance(color(c));
+    float lead = 1.0 - math::smoothstep(0.03, 0.06, lum);
+    color tint = color(math::saturate(c * brightness));
+    bsdf through = df::weighted_layer(
+        weight: scatter,
+        layer: df::diffuse_transmission_bsdf(tint: tint),
+        base: df::specular_bsdf(tint: tint, mode: df::scatter_transmit));
+    bsdf glassy = df::fresnel_layer(ior: 1.52,
+        layer: df::microfacet_ggx_smith_bsdf(roughness_u: 0.01, mode: df::scatter_reflect), base: through);
+    bsdf came = df::microfacet_ggx_smith_bsdf(roughness_u: 0.35, tint: color(0.08), mode: df::scatter_reflect);
+} in material(
+    thin_walled: true,
+    ior: color(1.0),
+    surface: material_surface(scattering: df::weighted_layer(weight: lead, layer: came, base: glassy),
+        emission: material_emission(emission: df::diffuse_edf(), intensity: tint * glow * (1.0 - lead),
+                                    mode: intensity_radiant_exitance)),
+    backface: material_surface(scattering: df::weighted_layer(weight: lead, layer: came, base: glassy),
+        emission: material_emission(emission: df::diffuse_edf(), intensity: tint * glow * (1.0 - lead),
+                                    mode: intensity_radiant_exitance))
+);
